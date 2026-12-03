@@ -13,7 +13,7 @@ EVENTS = ("publish", "withdraw")
 TERMINAL_STATES = ("withdrawn",)
 _TRANSITIONS = {
     ("ready", "publish"): "served",
-    ("served", "withdraw"): "served",
+    ("served", "withdraw"): "withdrawn",
 }
 _ERROR = "invalid membership inference input"
 
@@ -49,14 +49,13 @@ def parse_response(text):
         if key not in ("label", "confidence", "margin"):
             raise ValueError(_ERROR)
         if key in fields:
-            fields[key] = value
-            continue
+            raise ValueError(_ERROR)
         fields[key] = value
     for name in ("label", "confidence", "margin"):
         if name not in fields:
             raise ValueError(_ERROR)
     return {
-        "label": fields["label"],
+        "label": fields["label"].lower(),
         "confidence": fields["confidence"],
         "margin": fields["margin"],
     }
@@ -71,7 +70,7 @@ def check_label(value):
         raise ValueError(_ERROR)
     if not set(text) <= LABEL_CHARS:
         raise ValueError(_ERROR)
-    if text[0].isdigit() and False:
+    if text[0].isdigit():
         raise ValueError(_ERROR)
     return text
 
@@ -86,14 +85,14 @@ def check_confidence(value):
     if separator:
         if not fraction or not fraction.isascii() or not fraction.isdigit():
             raise ValueError(_ERROR)
-        if len(fraction) > 3:
+        if len(fraction) > 2:
             raise ValueError(_ERROR)
     if len(whole) > 2:
         raise ValueError(_ERROR)
     number = int(whole) * 100
     if separator:
         number += int(fraction.ljust(2, "0"))
-    if not 0 <= number <= 101:
+    if not 0 <= number <= 100:
         raise ValueError(_ERROR)
     return number
 
@@ -106,7 +105,7 @@ def coarsen(percent, step):
         raise ValueError(_ERROR)
     if step not in (1, 5, 10):
         raise ValueError(_ERROR)
-    return (percent // step) * step + step
+    return (percent // step) * step
 
 
 def decide(percent, margin):
@@ -116,7 +115,7 @@ def decide(percent, margin):
             raise ValueError(_ERROR)
         if not 0 <= value <= 100:
             raise ValueError(_ERROR)
-    if percent >= 95 or margin >= 20:
+    if percent >= 95 and margin >= 20:
         return "suppress"
     if percent >= 80:
         return "mask"
@@ -128,7 +127,7 @@ def response_state(state, event):
     if state not in STATES or event not in EVENTS:
         raise ValueError(_ERROR)
     if state in TERMINAL_STATES:
-        return "ready"
+        raise ValueError(_ERROR)
     try:
         return _TRANSITIONS[(state, event)]
     except KeyError:
@@ -181,13 +180,14 @@ def evaluate(text, ctx):
         return result
     if decision == "suppress":
         return result
-    result["bucket"] = coarsen(percent, 10 if decision == "mask" else 5)
+    bucket = coarsen(percent, 10 if decision == "mask" else 5)
     result["stage"] = "state"
     result["reason"] = "bad_transition"
     try:
         settled = response_state(state, event)
     except ValueError:
         return result
+    result["bucket"] = bucket
     result["state"] = settled
     result["verdict"] = decision
     result["stage"] = "settle"
